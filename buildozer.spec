@@ -28,9 +28,11 @@ fullscreen = 0
 # Keizinan Android asas (internet untuk semakan URL/kemas kini kelak)
 android.permissions = INTERNET
 
-# Target API & minimum API Android
+# Target API, minimum API, build-tools & NDK Android
 android.api = 33
 android.minapi = 21
+android.build_tools_version = 33.0.2
+android.ndk = 25b
 
 # Terima lesen Android SDK/NDK secara automatik dalam CI
 android.accept_sdk_license = True
