@@ -38,6 +38,9 @@ android.minapi = 21
 # Android NDK
 android.ndk = 25b
 
+# Seni bina CPU
+android.archs = arm64-v8a
+
 # Terima lesen SDK secara automatik
 android.accept_sdk_license = True
 
