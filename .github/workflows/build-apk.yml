@@ -27,16 +27,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Cache Buildozer and Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.buildozer
-            ~/.gradle
-          key: m3utool-master-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
-          restore-keys: |
-            m3utool-master-${{ runner.os }}-
-
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -64,18 +54,19 @@ jobs:
           test -f main.py
           test -f m3u_tool.py
 
-      - name: Check Buildozer version
+      - name: Clean incomplete Android SDK
         run: |
-          buildozer --version
-          python --version
+          rm -rf ~/.buildozer/android/platform/android-sdk
+          rm -rf .buildozer/android/platform/android-sdk
 
       - name: Build Android APK
         run: |
-          buildozer -v android debug
+          yes | buildozer -v android debug
 
-      - name: Verify APK
+      - name: Verify AIDL and APK
         run: |
           echo "Checking generated APK..."
+          find ~/.buildozer -type f -name aidl
           find bin -type f -name "*.apk" -ls
           test -n "$(find bin -type f -name "*.apk")"
 
