@@ -1,0 +1,5 @@
+#EXTM3U
+#EXTINF:-1 tvg-id="1" group-title="Demo",Saluran Contoh 1
+https://example.com/stream1.m3u8
+#EXTINF:-1 tvg-id="1" group-title="Demo",Saluran Contoh 1
+https://example.com/stream1.m3u8
