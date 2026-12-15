@@ -1,9 +1,15 @@
+import os
+from pathlib import Path
+
 from kivy.app import App
+from kivy.clock import mainthread
+from kivy.core.clipboard import Clipboard
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
+from kivy.utils import platform
 
 from m3u_tool import evaluate_playlist, parse_m3u, remove_duplicates, to_m3u
 
@@ -16,10 +22,14 @@ https://example.com/berita24.m3u8
 bukan-url-sah
 """
 
+PICK_M3U_REQUEST = 1001
+
 
 class M3UManagerLayout(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(orientation="vertical", padding=12, spacing=10, **kwargs)
+        self.last_cleaned_m3u = ""
+        self._android_bound = False
 
         self.title_label = Label(
             text="M3U Playlist Tool",
@@ -29,20 +39,50 @@ class M3UManagerLayout(BoxLayout):
         )
         self.add_widget(self.title_label)
 
+        # Baris butang tindakan atas: Pilih Fail & Simpan M3U
+        top_actions = BoxLayout(size_hint_y=None, height="44dp", spacing=8)
+
+        self.pick_btn = Button(text="Pilih Fail M3U")
+        self.pick_btn.bind(on_press=self.pick_m3u_file)
+        top_actions.add_widget(self.pick_btn)
+
+        self.save_btn = Button(text="Simpan M3U")
+        self.save_btn.bind(on_press=self.save_cleaned_m3u)
+        top_actions.add_widget(self.save_btn)
+
+        self.add_widget(top_actions)
+
         self.input_box = TextInput(
             text=DEFAULT_SAMPLE,
-            size_hint_y=0.38,
+            size_hint_y=0.34,
             multiline=True,
         )
         self.add_widget(self.input_box)
 
-        self.process_btn = Button(
-            text="Buang Pendua & Nilai Kualiti",
-            size_hint_y=None,
-            height="48dp",
-        )
+        # Baris butang pemprosesan & salin hasil
+        mid_actions = BoxLayout(size_hint_y=None, height="48dp", spacing=8)
+
+        self.process_btn = Button(text="Buang Pendua & Nilai Kualiti")
         self.process_btn.bind(on_press=self.process_m3u)
-        self.add_widget(self.process_btn)
+        mid_actions.add_widget(self.process_btn)
+
+        self.copy_btn = Button(text="Salin Hasil", size_hint_x=0.35)
+        self.copy_btn.bind(on_press=self.copy_cleaned_m3u)
+        mid_actions.add_widget(self.copy_btn)
+
+        self.add_widget(mid_actions)
+
+        self.status_label = Label(
+            text="Status: Sedia",
+            size_hint_y=None,
+            height="28dp",
+            halign="left",
+            valign="middle",
+        )
+        self.status_label.bind(
+            size=lambda instance, value: setattr(instance, "text_size", (value[0], value[1]))
+        )
+        self.add_widget(self.status_label)
 
         self.result_label = Label(
             text="Tekan butang di atas untuk melihat laporan dan hasil M3U.",
@@ -56,9 +96,101 @@ class M3UManagerLayout(BoxLayout):
             texture_size=lambda instance, value: setattr(instance, "height", value[1] + 20),
         )
 
-        scroll = ScrollView(size_hint_y=0.45)
+        scroll = ScrollView(size_hint_y=0.42)
         scroll.add_widget(self.result_label)
         self.add_widget(scroll)
+
+        if platform == "android":
+            self._init_android_picker()
+
+    def _init_android_picker(self):
+        if self._android_bound:
+            return
+        try:
+            from android import activity
+            from android.permissions import Permission, request_permissions
+
+            activity.bind(on_activity_result=self._on_activity_result)
+            self._android_bound = True
+
+            request_permissions(
+                [Permission.READ_EXTERNAL_STORAGE, Permission.WRITE_EXTERNAL_STORAGE]
+            )
+        except Exception as exc:
+            self.set_status(f"Amaran Android init: {exc}")
+
+    @mainthread
+    def set_status(self, message):
+        self.status_label.text = f"Status: {message}"
+
+    @mainthread
+    def _apply_loaded_text(self, content, label_info="Fail M3U dimuatkan"):
+        self.input_box.text = content
+        self.set_status(label_info)
+
+    def pick_m3u_file(self, _instance):
+        if platform == "android":
+            try:
+                from jnius import autoclass
+
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                Intent = autoclass("android.content.Intent")
+
+                intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                intent.addCategory(Intent.CATEGORY_OPENABLE)
+                intent.setType("*/*")
+                PythonActivity.mActivity.startActivityForResult(intent, PICK_M3U_REQUEST)
+                self.set_status("Membuka pemilih fail...")
+            except Exception as exc:
+                self.set_status(f"Gagal buka pemilih fail: {exc}")
+        else:
+            # Fallback mudah untuk ujian di komputer/desktop
+            for candidate in ("playlist.m3u", "playlist.m3u8", "sample.m3u"):
+                if os.path.exists(candidate):
+                    with open(candidate, "r", encoding="utf-8", errors="replace") as f:
+                        self._apply_loaded_text(f.read(), f"Dimuatkan dari {candidate}")
+                    return
+            self.set_status("Mod desktop: letakkan playlist.m3u di folder projek untuk diuji.")
+
+    def _on_activity_result(self, request_code, result_code, data):
+        if request_code != PICK_M3U_REQUEST:
+            return
+
+        try:
+            from jnius import autoclass
+
+            Activity = autoclass("android.app.Activity")
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+
+            if result_code != Activity.RESULT_OK or data is None:
+                self.set_status("Pemilihan fail dibatalkan.")
+                return
+
+            uri = data.getData()
+            if uri is None:
+                self.set_status("URI fail tidak sah.")
+                return
+
+            resolver = PythonActivity.mActivity.getContentResolver()
+            input_stream = resolver.openInputStream(uri)
+            if input_stream is None:
+                self.set_status("Tidak dapat membaca fail yang dipilih.")
+                return
+
+            try:
+                chunks = []
+                buf = bytearray(8192)
+                while True:
+                    read_len = input_stream.read(buf)
+                    if read_len == -1:
+                        break
+                    chunks.append(bytes(buf[:read_len]))
+                content = b"".join(chunks).decode("utf-8", errors="replace")
+                self._apply_loaded_text(content, "Fail M3U berjaya dimuatkan.")
+            finally:
+                input_stream.close()
+        except Exception as exc:
+            self.set_status(f"Ralat baca fail: {exc}")
 
     def process_m3u(self, _instance):
         raw_text = self.input_box.text
@@ -66,6 +198,7 @@ class M3UManagerLayout(BoxLayout):
         cleaned_entries, removed_count = remove_duplicates(entries)
         report = evaluate_playlist(cleaned_entries)
         cleaned_m3u = to_m3u(cleaned_entries)
+        self.last_cleaned_m3u = cleaned_m3u
 
         summary = (
             f"Entri asal: {len(entries)} | Pendua dibuang: {removed_count}\n"
@@ -75,6 +208,41 @@ class M3UManagerLayout(BoxLayout):
             f"--- Hasil M3U Bersih ---\n{cleaned_m3u}"
         )
         self.result_label.text = summary
+        self.set_status("Selesai diproses.")
+
+    def copy_cleaned_m3u(self, _instance):
+        text_to_copy = self.last_cleaned_m3u or self.input_box.text.strip()
+        if not text_to_copy:
+            self.set_status("Tiada teks untuk disalin.")
+            return
+        Clipboard.copy(text_to_copy)
+        self.set_status("Hasil M3U bersih disalin ke clipboard.")
+
+    def save_cleaned_m3u(self, _instance):
+        text_to_save = self.last_cleaned_m3u
+        if not text_to_save:
+            # Proses dahulu jika pengguna terus tekan Simpan M3U
+            self.process_m3u(None)
+            text_to_save = self.last_cleaned_m3u
+
+        if not text_to_save:
+            self.set_status("Tiada hasil M3U untuk disimpan.")
+            return
+
+        try:
+            if platform == "android":
+                from android.storage import primary_external_storage_path
+
+                target_dir = Path(primary_external_storage_path()) / "Download"
+            else:
+                target_dir = Path.cwd() / "output"
+
+            target_dir.mkdir(parents=True, exist_ok=True)
+            out_path = target_dir / "cleaned_playlist.m3u"
+            out_path.write_text(text_to_save, encoding="utf-8")
+            self.set_status(f"Disimpan ke: {out_path}")
+        except Exception as exc:
+            self.set_status(f"Gagal simpan fail: {exc}")
 
 
 class M3UApp(App):
