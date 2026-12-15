@@ -48,11 +48,43 @@ jobs:
           python -m pip install cython==0.29.36
           python -m pip install buildozer==1.6.0
 
+      - name: Fix Buildozer Build Tools Selection
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import buildozer.targets.android as android
+
+          file = Path(android.__file__)
+          source = file.read_text()
+
+          old = (
+              "            version = package_name.split(';')[1]\n"
+              "            build_tools_versions.append(parse(version))"
+          )
+
+          new = (
+              "            version = parse(package_name.split(';')[1])\n"
+              "            if version.is_prerelease:\n"
+              "                continue\n"
+              "            build_tools_versions.append(version)"
+          )
+
+          if old not in source:
+              raise SystemExit(
+                  "ERROR: Kod pemilihan Build Tools tidak ditemui."
+              )
+
+          file.write_text(source.replace(old, new, 1))
+
+          print("SUCCESS: Versi pra-keluaran ditapis.")
+          PY
+
       - name: Verify project
         run: |
           test -f buildozer.spec
           test -f main.py
           test -f m3u_tool.py
+          echo "Semua fail projek dijumpai."
 
       - name: Check environment
         run: |
@@ -74,12 +106,17 @@ jobs:
         if: always()
         run: |
           echo "===== ANDROID SDK DIAGNOSTICS ====="
-          find ~/.buildozer/android/platform \
-            -type f -name aidl 2>/dev/null || true
+
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+
+          echo "===== AIDL FILES ====="
+          find "$HOME/.buildozer" -type f -name aidl 2>/dev/null || true
 
           echo "===== BUILD TOOLS ====="
-          ls -lah ~/.buildozer/android/platform/android-sdk/build-tools/ \
-            2>/dev/null || true
+          ls -lah "$SDK/build-tools/" 2>/dev/null || true
+
+          echo "===== SDK MANAGER ====="
+          find "$SDK" -type f -name sdkmanager 2>/dev/null || true
 
           echo "===== APK FILES ====="
           find bin -type f -name "*.apk" 2>/dev/null || true
@@ -87,10 +124,12 @@ jobs:
       - name: Verify APK
         run: |
           APK=$(find bin -type f -name "*.apk" | head -n 1)
+
           if [ -z "$APK" ]; then
             echo "ERROR: APK tidak berjaya dihasilkan."
             exit 1
           fi
+
           echo "APK berjaya dihasilkan: $APK"
           ls -lh "$APK"
 
