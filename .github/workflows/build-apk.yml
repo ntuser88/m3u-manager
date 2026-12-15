@@ -8,7 +8,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout repository
@@ -25,16 +25,16 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: buildozer-v4-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-u22-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-v4-${{ runner.os }}-
+            buildozer-u22-${{ runner.os }}-
 
       - name: Install system dependencies for Buildozer
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             git zip unzip openjdk-17-jdk python3-pip python3-venv autoconf automake libtool m4 pkg-config \
-            zlib1g-dev libncurses-dev cmake libffi-dev libssl-dev libtinfo6
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
           pip install --break-system-packages --upgrade pip wheel setuptools cython==0.29.36 buildozer==1.5.0
 
       - name: Build APK with Buildozer
