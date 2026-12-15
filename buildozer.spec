@@ -18,7 +18,7 @@ version = 0.1
 # Kebergantungan Python
 requirements = python3,kivy
 
-# Konfigurasi Python-for-Android
+# Python-for-Android
 p4a.bootstrap = sdl2
 p4a.branch = master
 
@@ -31,13 +31,14 @@ fullscreen = 0
 # Keizinan Android
 android.permissions = INTERNET
 
-# Konfigurasi Android SDK
+# Android SDK
 android.api = 33
 android.minapi = 21
-android.build_tools_version = 33.0.2
+
+# Android NDK
 android.ndk = 25b
 
-# Lesen Android SDK
+# Terima lesen SDK secara automatik
 android.accept_sdk_license = True
 
 [buildozer]
