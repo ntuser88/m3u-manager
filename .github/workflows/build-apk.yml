@@ -48,35 +48,60 @@ jobs:
           python -m pip install cython==0.29.36
           python -m pip install buildozer==1.6.0
 
-      - name: Fix Buildozer Build Tools Selection
+      - name: Fix Build Tools Version Selection
         run: |
           python - <<'PY'
           from pathlib import Path
+          import re
           import buildozer.targets.android as android
 
           file = Path(android.__file__)
           source = file.read_text()
 
-          old = (
-              "            version = package_name.split(';')[1]\n"
-              "            build_tools_versions.append(parse(version))"
+          pattern = re.compile(
+              r"(?m)^([ \t]*)build_tools_versions\.append\(parse\(version\)\)[ \t]*$"
           )
 
-          new = (
-              "            version = parse(package_name.split(';')[1])\n"
-              "            if version.is_prerelease:\n"
-              "                continue\n"
-              "            build_tools_versions.append(version)"
-          )
+          matches = list(pattern.finditer(source))
 
-          if old not in source:
+          if len(matches) != 1:
               raise SystemExit(
-                  "ERROR: Kod pemilihan Build Tools tidak ditemui."
+                  f"ERROR: Jangkaan satu padanan, tetapi ditemui {len(matches)}."
               )
 
-          file.write_text(source.replace(old, new, 1))
+          match = matches[0]
+          indent = match.group(1)
 
-          print("SUCCESS: Versi pra-keluaran ditapis.")
+          replacement = (
+              indent + "parsed_version = parse(version)\n"
+              + indent + "if not parsed_version.is_prerelease:\n"
+              + indent + "    build_tools_versions.append(parsed_version)"
+          )
+
+          source = (
+              source[:match.start()]
+              + replacement
+              + source[match.end():]
+          )
+
+          file.write_text(source)
+
+          print("SUCCESS: Versi pra-keluaran akan diabaikan.")
+          print("Fail dibaiki:", file)
+          PY
+
+      - name: Verify Buildozer Patch
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import buildozer.targets.android as android
+
+          source = Path(android.__file__).read_text()
+
+          if "if not parsed_version.is_prerelease:" not in source:
+              raise SystemExit("ERROR: Tampalan tidak ditemui.")
+
+          print("Buildozer patch disahkan.")
           PY
 
       - name: Verify project
