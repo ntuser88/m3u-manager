@@ -23,18 +23,19 @@ bukan-url-sah
 """
 
 PICK_M3U_REQUEST = 1001
+CREATE_M3U_REQUEST = 1002
 
 
 class M3UManagerLayout(BoxLayout):
     def __init__(self, **kwargs):
-        super().__init__(orientation="vertical", padding=12, spacing=10, **kwargs)
+        super().__init__(orientation="vertical", padding=12, spacing=8, **kwargs)
         self.last_cleaned_m3u = ""
         self._android_bound = False
 
         self.title_label = Label(
             text="M3U Playlist Tool",
             size_hint_y=None,
-            height="40dp",
+            height="36dp",
             bold=True,
         )
         self.add_widget(self.title_label)
@@ -54,13 +55,13 @@ class M3UManagerLayout(BoxLayout):
 
         self.input_box = TextInput(
             text=DEFAULT_SAMPLE,
-            size_hint_y=0.34,
+            size_hint_y=0.33,
             multiline=True,
         )
         self.add_widget(self.input_box)
 
         # Baris butang pemprosesan & salin hasil
-        mid_actions = BoxLayout(size_hint_y=None, height="48dp", spacing=8)
+        mid_actions = BoxLayout(size_hint_y=None, height="46dp", spacing=8)
 
         self.process_btn = Button(text="Buang Pendua & Nilai Kualiti")
         self.process_btn.bind(on_press=self.process_m3u)
@@ -89,21 +90,20 @@ class M3UManagerLayout(BoxLayout):
             size_hint_y=None,
             halign="left",
             valign="top",
-            text_size=(self.width, None),
         )
         self.result_label.bind(
-            width=lambda instance, value: setattr(instance, "text_size", (value - 16, None)),
-            texture_size=lambda instance, value: setattr(instance, "height", value[1] + 20),
+            width=lambda instance, value: setattr(instance, "text_size", (max(value - 16, 10), None)),
+            texture_size=lambda instance, value: setattr(instance, "height", value[1] + 24),
         )
 
-        scroll = ScrollView(size_hint_y=0.42)
+        scroll = ScrollView(size_hint_y=0.45)
         scroll.add_widget(self.result_label)
         self.add_widget(scroll)
 
         if platform == "android":
-            self._init_android_picker()
+            self._init_android_hooks()
 
-    def _init_android_picker(self):
+    def _init_android_hooks(self):
         if self._android_bound:
             return
         try:
@@ -144,7 +144,6 @@ class M3UManagerLayout(BoxLayout):
             except Exception as exc:
                 self.set_status(f"Gagal buka pemilih fail: {exc}")
         else:
-            # Fallback mudah untuk ujian di komputer/desktop
             for candidate in ("playlist.m3u", "playlist.m3u8", "sample.m3u"):
                 if os.path.exists(candidate):
                     with open(candidate, "r", encoding="utf-8", errors="replace") as f:
@@ -152,18 +151,63 @@ class M3UManagerLayout(BoxLayout):
                     return
             self.set_status("Mod desktop: letakkan playlist.m3u di folder projek untuk diuji.")
 
+    def _read_uri_text(self, uri):
+        from jnius import autoclass
+
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        ByteArrayOutputStream = autoclass("java.io.ByteArrayOutputStream")
+
+        resolver = PythonActivity.mActivity.getContentResolver()
+        input_stream = resolver.openInputStream(uri)
+        if input_stream is None:
+            raise RuntimeError("InputStream kosong/tidak dapat dibuka.")
+
+        buffer_stream = ByteArrayOutputStream()
+        try:
+            # Baca byte demi byte melalui Java stream agar serasi dengan semua versi jnius
+            while True:
+                b = input_stream.read()
+                if b == -1:
+                    break
+                buffer_stream.write(b)
+            buffer_stream.flush()
+            raw_bytes = bytes(buffer_stream.toByteArray())
+            return raw_bytes.decode("utf-8", errors="replace")
+        finally:
+            try:
+                buffer_stream.close()
+            finally:
+                input_stream.close()
+
+    def _write_uri_text(self, uri, text_content):
+        from jnius import autoclass
+
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        String = autoclass("java.lang.String")
+
+        resolver = PythonActivity.mActivity.getContentResolver()
+        output_stream = resolver.openOutputStream(uri, "wt")
+        if output_stream is None:
+            raise RuntimeError("OutputStream kosong/tidak dapat dibuka.")
+
+        try:
+            java_bytes = String(text_content).getBytes("UTF-8")
+            output_stream.write(java_bytes)
+            output_stream.flush()
+        finally:
+            output_stream.close()
+
     def _on_activity_result(self, request_code, result_code, data):
-        if request_code != PICK_M3U_REQUEST:
+        if request_code not in (PICK_M3U_REQUEST, CREATE_M3U_REQUEST):
             return
 
         try:
             from jnius import autoclass
 
             Activity = autoclass("android.app.Activity")
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
 
             if result_code != Activity.RESULT_OK or data is None:
-                self.set_status("Pemilihan fail dibatalkan.")
+                self.set_status("Tindakan dibatalkan.")
                 return
 
             uri = data.getData()
@@ -171,26 +215,17 @@ class M3UManagerLayout(BoxLayout):
                 self.set_status("URI fail tidak sah.")
                 return
 
-            resolver = PythonActivity.mActivity.getContentResolver()
-            input_stream = resolver.openInputStream(uri)
-            if input_stream is None:
-                self.set_status("Tidak dapat membaca fail yang dipilih.")
-                return
-
-            try:
-                chunks = []
-                buf = bytearray(8192)
-                while True:
-                    read_len = input_stream.read(buf)
-                    if read_len == -1:
-                        break
-                    chunks.append(bytes(buf[:read_len]))
-                content = b"".join(chunks).decode("utf-8", errors="replace")
+            if request_code == PICK_M3U_REQUEST:
+                content = self._read_uri_text(uri)
                 self._apply_loaded_text(content, "Fail M3U berjaya dimuatkan.")
-            finally:
-                input_stream.close()
+
+            elif request_code == CREATE_M3U_REQUEST:
+                text_to_save = self.last_cleaned_m3u or self.input_box.text
+                self._write_uri_text(uri, text_to_save)
+                self.set_status("Fail M3U berjaya disimpan.")
+
         except Exception as exc:
-            self.set_status(f"Ralat baca fail: {exc}")
+            self.set_status(f"Ralat pemprosesan fail: {exc}")
 
     def process_m3u(self, _instance):
         raw_text = self.input_box.text
@@ -221,13 +256,29 @@ class M3UManagerLayout(BoxLayout):
     def save_cleaned_m3u(self, _instance):
         text_to_save = self.last_cleaned_m3u
         if not text_to_save:
-            # Proses dahulu jika pengguna terus tekan Simpan M3U
             self.process_m3u(None)
             text_to_save = self.last_cleaned_m3u
 
         if not text_to_save:
             self.set_status("Tiada hasil M3U untuk disimpan.")
             return
+
+        if platform == "android":
+            try:
+                from jnius import autoclass
+
+                PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                Intent = autoclass("android.content.Intent")
+
+                intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                intent.addCategory(Intent.CATEGORY_OPENABLE)
+                intent.setType("*/*")
+                intent.putExtra(Intent.EXTRA_TITLE, "cleaned_playlist.m3u")
+                PythonActivity.mActivity.startActivityForResult(intent, CREATE_M3U_REQUEST)
+                self.set_status("Memilih lokasi simpan fail...")
+                return
+            except Exception as exc:
+                self.set_status(f"SAF simpan gagal, cuba simpan terus: {exc}")
 
         try:
             if platform == "android":
