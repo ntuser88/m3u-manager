@@ -10,7 +10,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 120
 
     steps:
       - name: Checkout repository
@@ -32,8 +32,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             git zip unzip \
-            autoconf automake libtool \
-            pkg-config cmake \
+            autoconf automake autopoint gettext \
+            libtool pkg-config cmake \
             build-essential \
             zlib1g-dev \
             libncurses5-dev \
@@ -54,21 +54,45 @@ jobs:
           test -f main.py
           test -f m3u_tool.py
 
-      - name: Clean incomplete Android SDK
+      - name: Check environment
         run: |
-          rm -rf ~/.buildozer/android/platform/android-sdk
-          rm -rf .buildozer/android/platform/android-sdk
+          python --version
+          java -version
+          buildozer --version
+
+      - name: Clean previous Buildozer installation
+        run: |
+          rm -rf ~/.buildozer
+          rm -rf .buildozer
+          rm -rf bin
 
       - name: Build Android APK
         run: |
-          yes | buildozer -v android debug
+          buildozer -v android debug
 
-      - name: Verify AIDL and APK
+      - name: Diagnose Android SDK
+        if: always()
         run: |
-          echo "Checking generated APK..."
-          find ~/.buildozer -type f -name aidl
-          find bin -type f -name "*.apk" -ls
-          test -n "$(find bin -type f -name "*.apk")"
+          echo "===== ANDROID SDK DIAGNOSTICS ====="
+          find ~/.buildozer/android/platform \
+            -type f -name aidl 2>/dev/null || true
+
+          echo "===== BUILD TOOLS ====="
+          ls -lah ~/.buildozer/android/platform/android-sdk/build-tools/ \
+            2>/dev/null || true
+
+          echo "===== APK FILES ====="
+          find bin -type f -name "*.apk" 2>/dev/null || true
+
+      - name: Verify APK
+        run: |
+          APK=$(find bin -type f -name "*.apk" | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK tidak berjaya dihasilkan."
+            exit 1
+          fi
+          echo "APK berjaya dihasilkan: $APK"
+          ls -lh "$APK"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
