@@ -1,46 +1,50 @@
+
 [app]
 
-# Nama aplikasi yang kelihatan di skrin telefon
+# Nama aplikasi
 title = M3U Tool
 
-# Nama modul / folder utama (huruf kecil, tanpa jarak atau simbol khas)
+# Nama pakej
 package.name = m3utool
-
-# Domain unik pakej Android
 package.domain = org.example
 
-# Sumber kod dan fail yang perlu dimasukkan ke dalam APK
+# Sumber aplikasi
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,m3u
 
 # Versi aplikasi
 version = 0.1
 
-# Kebergantungan Python (pastikan tiada ruang kosong selepas koma)
+# Kebergantungan Python
 requirements = python3,kivy
 
-# Orientasi skrin (portrait sesuai untuk telefon)
+# Versi Python untuk Android
+p4a.bootstrap = sdl2
+p4a.branch = develop
+p4a.python_version = 3.11
+
+# Orientasi skrin
 orientation = portrait
 
-# Penuh skrin (0 = bar status atas kekal kelihatan)
+# Paparan skrin
 fullscreen = 0
 
-# Keizinan Android asas (internet untuk semakan URL/kemas kini kelak)
+# Keizinan Android
 android.permissions = INTERNET
 
-# Target API, minimum API, build-tools & NDK Android
+# Konfigurasi Android
 android.api = 33
 android.minapi = 21
 android.build_tools_version = 33.0.2
 android.ndk = 25b
 
-# Terima lesen Android SDK/NDK secara automatik dalam CI
+# Lesen Android SDK
 android.accept_sdk_license = True
 
 [buildozer]
 
-# Tahap log (1 atau 2 membantu melihat butiran jika berlaku ralat)
+# Tahap log
 log_level = 2
 
-# Semak jika dijalankan sebagai root (berguna pada pelayan CI Linux)
+# Amaran root
 warn_on_root = 1
