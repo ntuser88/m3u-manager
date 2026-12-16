@@ -8,12 +8,13 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
+from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
 from kivy.utils import platform
 
 from m3u_tool import (
+    clear_entry_drm,
     evaluate_playlist,
-    filter_by_drm,
     parse_m3u,
     remove_duplicates,
     set_entry_drm,
@@ -35,25 +36,27 @@ bukan-url-sah
 
 PICK_M3U_REQUEST = 1001
 CREATE_M3U_REQUEST = 1002
+DRM_TYPE_OPTIONS = ["tiada", "widevine", "playready", "clearkey"]
 
 
 class M3UManagerLayout(BoxLayout):
     def __init__(self, **kwargs):
-        super().__init__(orientation="vertical", padding=12, spacing=8, **kwargs)
+        super().__init__(orientation="vertical", padding=10, spacing=6, **kwargs)
         self.last_cleaned_m3u = ""
         self.last_entries = []
+        self._syncing_drm_ui = False
         self._android_bound = False
 
         self.title_label = Label(
             text="M3U Playlist Tool",
             size_hint_y=None,
-            height="36dp",
+            height="34dp",
             bold=True,
         )
         self.add_widget(self.title_label)
 
         # Baris butang tindakan atas: Pilih Fail & Simpan M3U
-        top_actions = BoxLayout(size_hint_y=None, height="44dp", spacing=8)
+        top_actions = BoxLayout(size_hint_y=None, height="40dp", spacing=8)
 
         self.pick_btn = Button(text="Pilih Fail M3U")
         self.pick_btn.bind(on_press=self.pick_m3u_file)
@@ -67,13 +70,13 @@ class M3UManagerLayout(BoxLayout):
 
         self.input_box = TextInput(
             text=DEFAULT_SAMPLE,
-            size_hint_y=0.33,
+            size_hint_y=0.26,
             multiline=True,
         )
         self.add_widget(self.input_box)
 
         # Baris butang pemprosesan & salin hasil
-        mid_actions = BoxLayout(size_hint_y=None, height="46dp", spacing=8)
+        mid_actions = BoxLayout(size_hint_y=None, height="42dp", spacing=8)
 
         self.process_btn = Button(text="Buang Pendua & Nilai Kualiti")
         self.process_btn.bind(on_press=self.process_m3u)
@@ -85,17 +88,55 @@ class M3UManagerLayout(BoxLayout):
 
         self.add_widget(mid_actions)
 
+        # Panel tambah / sunting DRM untuk saluran terpilih
+        drm_box = BoxLayout(orientation="vertical", size_hint_y=None, height="114dp", spacing=5)
+
+        drm_row_1 = BoxLayout(size_hint_y=None, height="34dp", spacing=6)
+        self.channel_spinner = Spinner(
+            text="Tiada saluran",
+            values=[],
+            size_hint_x=0.62,
+        )
+        self.channel_spinner.bind(text=self._on_channel_selected)
+        drm_row_1.add_widget(self.channel_spinner)
+
+        self.drm_type_spinner = Spinner(
+            text="tiada",
+            values=DRM_TYPE_OPTIONS,
+            size_hint_x=0.38,
+        )
+        drm_row_1.add_widget(self.drm_type_spinner)
+        drm_box.add_widget(drm_row_1)
+
+        drm_row_2 = BoxLayout(size_hint_y=None, height="34dp", spacing=6)
+        self.license_input = TextInput(
+            hint_text="License key / URL lesen / ClearKey",
+            multiline=False,
+            size_hint_x=0.62,
+        )
+        drm_row_2.add_widget(self.license_input)
+
+        self.apply_drm_btn = Button(
+            text="Kemas Kini DRM",
+            size_hint_x=0.38,
+        )
+        self.apply_drm_btn.bind(on_press=self.apply_drm_to_selected_channel)
+        drm_row_2.add_widget(self.apply_drm_btn)
+        drm_box.add_widget(drm_row_2)
+
         self.status_label = Label(
             text="Status: Sedia",
             size_hint_y=None,
-            height="28dp",
+            height="26dp",
             halign="left",
             valign="middle",
         )
         self.status_label.bind(
             size=lambda instance, value: setattr(instance, "text_size", (value[0], value[1]))
         )
-        self.add_widget(self.status_label)
+        drm_box.add_widget(self.status_label)
+
+        self.add_widget(drm_box)
 
         self.result_label = Label(
             text="Tekan butang di atas untuk melihat laporan dan hasil M3U.",
@@ -108,7 +149,7 @@ class M3UManagerLayout(BoxLayout):
             texture_size=lambda instance, value: setattr(instance, "height", value[1] + 24),
         )
 
-        scroll = ScrollView(size_hint_y=0.45)
+        scroll = ScrollView(size_hint_y=0.40)
         scroll.add_widget(self.result_label)
         self.add_widget(scroll)
 
@@ -139,6 +180,90 @@ class M3UManagerLayout(BoxLayout):
     def _apply_loaded_text(self, content, label_info="Fail M3U dimuatkan"):
         self.input_box.text = content
         self.set_status(label_info)
+
+    def _refresh_channel_spinner(self, entries):
+        self._syncing_drm_ui = True
+        try:
+            if not entries:
+                self.channel_spinner.values = []
+                self.channel_spinner.text = "Tiada saluran"
+                self.drm_type_spinner.text = "tiada"
+                self.license_input.text = ""
+                return
+
+            labels = [f"{idx + 1}. {item.get('title', 'Tanpa Tajuk')}" for idx, item in enumerate(entries)]
+            self.channel_spinner.values = labels
+            self.channel_spinner.text = labels[0]
+            self._load_entry_drm_to_fields(entries[0])
+        finally:
+            self._syncing_drm_ui = False
+
+    def _get_selected_entry_index(self) -> int | None:
+        text = self.channel_spinner.text or ""
+        if "." not in text:
+            return None
+        prefix = text.split(".", 1)[0].strip()
+        if not prefix.isdigit():
+            return None
+        idx = int(prefix) - 1
+        if 0 <= idx < len(self.last_entries):
+            return idx
+        return None
+
+    def _load_entry_drm_to_fields(self, entry: dict):
+        drm = entry.get("drm") or {}
+        drm_type = (drm.get("type") or "").strip().lower()
+        license_key = (drm.get("license_key") or "").strip()
+
+        if drm_type in DRM_TYPE_OPTIONS:
+            self.drm_type_spinner.text = drm_type
+        elif drm_type:
+            if drm_type not in self.drm_type_spinner.values:
+                self.drm_type_spinner.values = list(self.drm_type_spinner.values) + [drm_type]
+            self.drm_type_spinner.text = drm_type
+        else:
+            self.drm_type_spinner.text = "tiada"
+
+        self.license_input.text = license_key
+
+    def _on_channel_selected(self, _spinner, _value):
+        if self._syncing_drm_ui:
+            return
+        idx = self._get_selected_entry_index()
+        if idx is None:
+            return
+        self._syncing_drm_ui = True
+        try:
+            self._load_entry_drm_to_fields(self.last_entries[idx])
+        finally:
+            self._syncing_drm_ui = False
+
+    def apply_drm_to_selected_channel(self, _instance):
+        if not self.last_entries:
+            self.process_m3u(None)
+
+        idx = self._get_selected_entry_index()
+        if idx is None:
+            self.set_status("Pilih saluran dahulu sebelum kemas kini DRM.")
+            return
+
+        entry = self.last_entries[idx]
+        selected_type = (self.drm_type_spinner.text or "tiada").strip().lower()
+        license_key = (self.license_input.text or "").strip()
+
+        if selected_type == "tiada":
+            clear_entry_drm(entry)
+            status_msg = f"DRM dibuang untuk: {entry.get('title', 'Saluran')}"
+        else:
+            set_entry_drm(entry, drm_type=selected_type, license_key=license_key)
+            status_msg = f"DRM ({selected_type}) dikemas kini untuk: {entry.get('title', 'Saluran')}"
+
+        self._render_entries_result(
+            entries=self.last_entries,
+            original_count=len(self.last_entries),
+            removed_count=0,
+            status_msg=status_msg,
+        )
 
     def pick_m3u_file(self, _instance):
         if platform == "android":
@@ -254,19 +379,22 @@ class M3UManagerLayout(BoxLayout):
             f"| Jenis: {types_str}"
         )
 
-    def process_m3u(self, _instance):
-        raw_text = self.input_box.text
-        entries = parse_m3u(raw_text)
-        cleaned_entries, removed_count = remove_duplicates(entries)
-        report = evaluate_playlist(cleaned_entries)
-        cleaned_m3u = to_m3u(cleaned_entries)
+    def _render_entries_result(
+        self,
+        entries: list[dict],
+        original_count: int,
+        removed_count: int,
+        status_msg: str = "Selesai diproses.",
+    ):
+        report = evaluate_playlist(entries)
+        cleaned_m3u = to_m3u(entries)
 
-        self.last_entries = cleaned_entries
+        self.last_entries = entries
         self.last_cleaned_m3u = cleaned_m3u
 
         drm_line = self._format_drm_summary(report)
         summary = (
-            f"Entri asal: {len(entries)} | Pendua dibuang: {removed_count}\n"
+            f"Entri asal: {original_count} | Pendua dibuang: {removed_count}\n"
             f"URL sah: {report['valid_urls']}/{report['total_entries']} | "
             f"Tiada kumpulan: {report['missing_group']}\n"
             f"{drm_line}\n"
@@ -274,7 +402,20 @@ class M3UManagerLayout(BoxLayout):
             f"--- Hasil M3U Bersih ---\n{cleaned_m3u}"
         )
         self.result_label.text = summary
-        self.set_status("Selesai diproses.")
+        self.set_status(status_msg)
+
+    def process_m3u(self, _instance):
+        raw_text = self.input_box.text
+        entries = parse_m3u(raw_text)
+        cleaned_entries, removed_count = remove_duplicates(entries)
+
+        self._refresh_channel_spinner(cleaned_entries)
+        self._render_entries_result(
+            entries=cleaned_entries,
+            original_count=len(entries),
+            removed_count=removed_count,
+            status_msg="Selesai diproses.",
+        )
 
     def copy_cleaned_m3u(self, _instance):
         text_to_copy = self.last_cleaned_m3u or self.input_box.text.strip()
