@@ -11,13 +11,24 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.utils import platform
 
-from m3u_tool import evaluate_playlist, parse_m3u, remove_duplicates, to_m3u
+from m3u_tool import (
+    evaluate_playlist,
+    filter_by_drm,
+    parse_m3u,
+    remove_duplicates,
+    set_entry_drm,
+    to_m3u,
+)
 
 DEFAULT_SAMPLE = """#EXTM3U
 #EXTINF:-1 group-title="Berita",Berita 24
 https://example.com/berita24.m3u8
 #EXTINF:-1 group-title="Berita",Berita 24
 https://example.com/berita24.m3u8
+#EXTINF:-1 group-title="Sukan",Saluran DRM Widevine
+#KODIPROP:inputstream.adaptive.license_type=widevine
+#KODIPROP:inputstream.adaptive.license_key=https://license.example.com/wv
+https://example.com/sukan.mpd
 #EXTINF:-1,Saluran Tiada Kumpulan
 bukan-url-sah
 """
@@ -30,6 +41,7 @@ class M3UManagerLayout(BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(orientation="vertical", padding=12, spacing=8, **kwargs)
         self.last_cleaned_m3u = ""
+        self.last_entries = []
         self._android_bound = False
 
         self.title_label = Label(
@@ -164,7 +176,6 @@ class M3UManagerLayout(BoxLayout):
 
         buffer_stream = ByteArrayOutputStream()
         try:
-            # Baca byte demi byte melalui Java stream agar serasi dengan semua versi jnius
             while True:
                 b = input_stream.read()
                 if b == -1:
@@ -227,18 +238,38 @@ class M3UManagerLayout(BoxLayout):
         except Exception as exc:
             self.set_status(f"Ralat pemprosesan fail: {exc}")
 
+    def _format_drm_summary(self, report: dict) -> str:
+        drm_total = report.get("drm_entries", 0)
+        drm_valid = report.get("valid_drm_entries", 0)
+        drm_invalid = report.get("invalid_drm_entries", 0)
+        drm_types = report.get("drm_types") or {}
+
+        if drm_types:
+            types_str = ", ".join(f"{k}:{v}" for k, v in drm_types.items())
+        else:
+            types_str = "tiada"
+
+        return (
+            f"DRM: {drm_total} saluran (Sah: {drm_valid}, Tidak lengkap/rosak: {drm_invalid}) "
+            f"| Jenis: {types_str}"
+        )
+
     def process_m3u(self, _instance):
         raw_text = self.input_box.text
         entries = parse_m3u(raw_text)
         cleaned_entries, removed_count = remove_duplicates(entries)
         report = evaluate_playlist(cleaned_entries)
         cleaned_m3u = to_m3u(cleaned_entries)
+
+        self.last_entries = cleaned_entries
         self.last_cleaned_m3u = cleaned_m3u
 
+        drm_line = self._format_drm_summary(report)
         summary = (
             f"Entri asal: {len(entries)} | Pendua dibuang: {removed_count}\n"
             f"URL sah: {report['valid_urls']}/{report['total_entries']} | "
             f"Tiada kumpulan: {report['missing_group']}\n"
+            f"{drm_line}\n"
             f"Skor Kualiti: {report['quality_score']}/100\n\n"
             f"--- Hasil M3U Bersih ---\n{cleaned_m3u}"
         )
